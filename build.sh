@@ -1,4 +1,16 @@
 #!/bin/bash
+# =============================================================================
+#  Title        : App bundle builder
+#  File         : build.sh
+#  Description  : Builds the universal NoSleep.app bundle with Info.plist, icon and licence
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+#  Version      : 1.2.0
+#  Created      : 2026-03-02
+#  Updated      : 2026-12-04
+#  License      : GPL-3.0-or-later (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/nosleep
+#  Runtime      : Bash
+# =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

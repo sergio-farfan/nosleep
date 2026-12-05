@@ -1,7 +1,7 @@
 // CaffeinateManager.swift
 // NoSleep — macOS Menu Bar Caffeinate Utility
 //
-// Copyright (C) 2026 Sergio Farfan
+// Copyright (C) 2026 Sergio Farfan <sergio.farfan@gmail.com>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by

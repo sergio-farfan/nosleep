@@ -1,3 +1,15 @@
+# =============================================================================
+#  Title        : Release workflow
+#  File         : .github/workflows/release.yml
+#  Description  : Builds the DMG on version tags, publishes the GitHub Release and bumps the Homebrew tap
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+#  Version      : 1.2.0
+#  Created      : 2026-09-13
+#  Updated      : 2026-12-04
+#  License      : GPL-3.0-or-later (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/nosleep
+#  Runtime      : GitHub Actions
+# =============================================================================
 name: Release
 
 # Pushing a tag `vX.Y.Z` builds the universal bundle, packages the DMG and its

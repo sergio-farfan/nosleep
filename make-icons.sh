@@ -1,4 +1,16 @@
 #!/bin/bash
+# =============================================================================
+#  Title        : Icon generator
+#  File         : make-icons.sh
+#  Description  : Renders the app icon and DMG background art and builds AppIcon.icns
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+#  Version      : 1.2.0
+#  Created      : 2026-07-01
+#  Updated      : 2026-12-04
+#  License      : GPL-3.0-or-later (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/nosleep
+#  Runtime      : Bash
+# =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
