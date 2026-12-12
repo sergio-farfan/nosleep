@@ -3,9 +3,9 @@
 #  File         : .github/workflows/ci.yml
 #  Description  : Builds, tests, bundles and packages NoSleep on macOS for pushes and pull requests
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 1.2.0
+#  Version      : 1.2.1
 #  Created      : 2026-09-12
-#  Updated      : 2026-12-04
+#  Updated      : 2026-12-12
 #  License      : GPL-3.0-or-later (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/nosleep
 #  Runtime      : GitHub Actions
@@ -16,6 +16,9 @@ on:
   push:
     branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
