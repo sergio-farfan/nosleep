@@ -31,6 +31,7 @@ struct NoSleepApp: App {
 
     @State private var caffeinateManager: CaffeinateManager
     @State private var loginManager: LoginItemManager
+    @State private var closedLidManager: ClosedLidManager
 
     init() {
         // Single instance. launchd (the ≤ 1.1.0 LaunchAgent), Background Task
@@ -63,11 +64,18 @@ struct NoSleepApp: App {
         }
         _caffeinateManager = State(initialValue: CaffeinateManager())
         _loginManager = State(initialValue: LoginItemManager())
+        let closedLid = ClosedLidManager()
+        closedLid.onStuck = { [weak closedLid] in
+            guard let closedLid else { return }
+            MenuBarView.showLidRestore(closedLid)
+        }
+        _closedLidManager = State(initialValue: closedLid)
     }
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(manager: caffeinateManager, loginManager: loginManager)
+            MenuBarView(manager: caffeinateManager, loginManager: loginManager,
+                        closedLid: closedLidManager)
         } label: {
             Image(systemName: caffeinateManager.isActive
                   ? "cup.and.saucer.fill"

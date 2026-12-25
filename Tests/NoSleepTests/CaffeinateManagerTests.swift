@@ -25,6 +25,7 @@ import XCTest
 @MainActor
 final class FakeHandle: CaffeinateHandle {
     private(set) var isRunning = true
+    let processIdentifier: Int32 = 4242
     private(set) var terminateCount = 0
     func terminate() {
         terminateCount += 1

@@ -28,6 +28,7 @@ import SwiftUI
 struct MenuBarView: View {
     var manager: CaffeinateManager
     var loginManager: LoginItemManager
+    var closedLid: ClosedLidManager
 
     var body: some View {
         // Status line — a Button so the native menu renders it in full (black)
@@ -79,6 +80,25 @@ struct MenuBarView: View {
             }
         }
 
+        // Belongs to the running session, so it is unavailable without one and
+        // goes off with it.
+        Toggle("Keep Awake with Lid Closed…", isOn: Binding(
+            get: { closedLid.state == .on },
+            set: { _ in toggleClosedLid() }
+        ))
+        .disabled(!manager.isActive || !(closedLid.state == .off || closedLid.state == .on))
+        if closedLid.state == .stuck {
+            Button("Restore Normal Lid Sleep…") { closedLid.restore() }
+        } else if closedLid.state == .on {
+            Text("Do not put this Mac in a bag")
+                .font(.caption)
+        } else if let notice = closedLid.notice {
+            Text(notice)
+                .font(.caption)
+        }
+
+        Divider()
+
         // Start at Login — state comes from Background Task Management (what
         // System Settings shows), not from a file the app wrote.
         Toggle("Start at Login", isOn: Binding(
@@ -113,6 +133,54 @@ struct MenuBarView: View {
         .keyboardShortcut("q")
     }
 
+    // MARK: - Closed lid
+
+    private func toggleClosedLid() {
+        if closedLid.state == .on {
+            closedLid.turnOff()
+        } else if MenuBarView.confirmClosedLid(), let pid = manager.sessionPID {
+            closedLid.turnOn(sessionPID: pid)
+        }
+    }
+
+    nonisolated static let closedLidWarning = """
+        Your Mac will keep running with the lid closed, including on battery.
+
+        • Heat: a closed Mac cools less well. Never put it in a bag, sleeve or drawer while this is on. It can overheat and be damaged.
+        • Battery: it will keep draining, and unsaved work is at risk if it runs out.
+        • No sleep at all: Apple menu › Sleep will not work either, lid open or closed.
+        • Security: closing the lid may no longer lock your Mac.
+
+        Administrator (root) permission is required. macOS will ask for an administrator password so NoSleep can change a system-wide sleep setting, using an option Apple does not document. A small root process stays running only to change the setting back.
+
+        It turns off when the session ends or its duration changes, when you quit NoSleep, at \(ClosedLidGuard.batteryFloor)% battery when unplugged, or if macOS reports the Mac is too hot. These are safeguards, not guarantees. After a sudden power loss, open NoSleep to restore normal sleep.
+
+        This is never remembered: you must turn it on each time.
+        """
+
+    /// Cancel comes first so that Return and Escape both decline.
+    @MainActor
+    private static func confirmClosedLid() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Keep your Mac awake with the lid closed?"
+        alert.informativeText = closedLidWarning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Turn On…")
+        return runInFront(alert) == .alertSecondButtonReturn
+    }
+
+    @MainActor
+    static func showLidRestore(_ closedLid: ClosedLidManager) {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Your Mac will not sleep when the lid is closed"
+        alert.informativeText = "Sleep is turned off system-wide. NoSleep may have left it that way after closed-lid mode, or another app may be keeping it off on purpose; if so, choose Later. Until it is restored, a closed Mac can overheat and drain its battery. Restoring it needs an administrator password."
+        alert.addButton(withTitle: "Restore…")
+        alert.addButton(withTitle: "Later")
+        if runInFront(alert) == .alertFirstButtonReturn { closedLid.restore() }
+    }
+
     // MARK: - About
 
     nonisolated static let aboutTagline = "Keeps your Mac awake from the menu bar."
@@ -124,8 +192,7 @@ struct MenuBarView: View {
     }
 
     /// Icon, name, tagline and version — the same shape as a standard app
-    /// About alert. A menu-bar-only app is never the active app, so activate
-    /// first or the alert appears behind whatever is frontmost.
+    /// About alert.
     @MainActor
     static func showAbout() {
         let alert = NSAlert()
@@ -135,12 +202,21 @@ struct MenuBarView: View {
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
         alert.icon = NSApplication.shared.applicationIconImage
         alert.addButton(withTitle: "OK")
+        runInFront(alert)
+    }
+
+    /// A menu-bar-only app is never the active app, so activate first or the
+    /// alert appears behind whatever is frontmost.
+    @MainActor
+    @discardableResult
+    private static func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
         let previous = NSWorkspace.shared.frontmostApplication
         NSApplication.shared.activate()
-        alert.runModal()
+        let response = alert.runModal()
         // A menu-bar-only app has nothing to stay active for; hand focus back
         // to whatever the user was working in.
         previous?.activate(options: [])
+        return response
     }
 
     /// Deep link to this app's pane in System Settings › Notifications.

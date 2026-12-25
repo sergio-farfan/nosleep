@@ -69,6 +69,7 @@ See [Build](#build), [Run](#run), and [Install to ~/Applications](#install-to-ap
 - **Completion notification** — when a timed session ends, a notification offers **Extend 1 hour**; the menu also shows when the last session ended
 - **Start at Login** — registers NoSleep as a login item (System Settings › General › Login Items)
 - **Activate on Launch** — optional: start the saved duration as soon as NoSleep launches
+- **Keep Awake with Lid Closed** — optional and off by default; turned on by hand for each session, with an administrator password (read the [risks](#keep-awake-with-lid-closed) first)
 - **Prevents idle display + idle system sleep** — uses `caffeinate -d -i` (see [Limitations](#limitations))
 
 ## Requirements
@@ -99,6 +100,7 @@ A cup icon (☕) appears in your menu bar. Click it to see the menu:
 - **Status line** — `Inactive`, `Active — 2h 34m left`, or, after a timed session ran out, when it ended; clicking it toggles start/stop
 - **Start/Stop** — toggle caffeinate on or off
 - **Duration** — pick a preset; NoSleep starts (or restarts) immediately with it
+- **Keep Awake with Lid Closed…** — available while a session is running; see [below](#keep-awake-with-lid-closed)
 - **Start at Login** — launch NoSleep automatically when you log in. macOS shows a one-time “Background Items Added” notice; the item lives under **System Settings › General › Login Items**, where you can also switch it off
 - **Activate on Launch** — also start a session with the saved duration on every launch (useful together with Start at Login)
 - **About NoSleep** — shows the installed version
@@ -107,6 +109,30 @@ A cup icon (☕) appears in your menu bar. Click it to see the menu:
 The icon changes to a filled cup when active. When a timed session ends, a notification offers **Extend 1 hour**, which runs a fresh one-hour session without changing your saved duration.
 
 Only one copy of NoSleep runs at a time: launching a second copy (for example from the build directory while the installed one is running) exits immediately, and a lock-aware build quits a still-running pre-lock copy (1.1.0, or the 1.2.0 DMG published before 2026-09-12) when it starts.
+
+### Keep Awake with Lid Closed
+
+Off by default and never remembered: turn it on from the menu for each session. NoSleep shows a warning, then macOS asks for an administrator password.
+
+**Risks**
+
+- **Heat.** A closed Mac cools less well. Never put it in a bag, sleeve or drawer while this is on: it can overheat and be damaged.
+- **Battery.** It keeps draining, and unsaved work is at risk if it runs out.
+- **No sleep at all.** The setting blocks every normal sleep request, so Apple menu › Sleep does not work either, lid open or closed.
+- **Security.** Closing the lid may no longer lock your Mac.
+
+**Why it needs root.** The `caffeinate` flags NoSleep uses do not stop lid sleep. The switch that does, `pmset -a disablesleep 1`, is system-wide, needs root and is not documented in `man pmset`, so a macOS update could change it. The setting also survives a restart, so the same root process that sets it stays running until it has changed it back.
+
+**It turns off** when the session ends or is restarted (including picking another duration), when NoSleep quits or crashes, at 20% battery when unplugged, or when macOS reports a serious thermal state. If the lid is closed at that point, NoSleep asks the Mac to sleep. The thermal check runs in the app, so it stops if the app hangs. These are safeguards, not guarantees.
+
+After a sudden power loss or kernel panic the setting can be left on. NoSleep notices at its next launch and offers to restore it (choose **Later** if another app is keeping sleep off on purpose); by hand:
+
+```bash
+pmset -g | grep SleepDisabled        # 1 = lid sleep is off
+sudo pmset -a disablesleep 0         # restore normal sleep
+```
+
+If another app already keeps the Mac awake with the lid closed, NoSleep leaves that setting alone and does not turn its own mode on.
 
 ### Notifications
 
@@ -192,6 +218,7 @@ nosleep/
 │       ├── NoSleepApp.swift       # App entry point, MenuBarExtra, single-instance lock
 │       ├── MenuBarView.swift      # Dropdown menu UI, About alert
 │       ├── CaffeinateManager.swift # caffeinate process, countdown, session state
+│       ├── ClosedLidManager.swift # Opt-in closed-lid mode: root guard script, state
 │       ├── LoginItemManager.swift  # Start at Login via SMAppService
 │       └── NotificationManager.swift # Session-ended notification + Extend action
 ├── Tests/
@@ -233,7 +260,7 @@ Because the work is done by `caffeinate`, macOS attributes the sleep block to it
 
 ## Limitations
 
-- **Only idle sleep is prevented.** Closing a MacBook's lid, choosing Apple menu › Sleep, pressing the power button, scheduled sleep and low-battery sleep still put the Mac to sleep while NoSleep is active. That is macOS policy for the `-d -i` assertions, not something NoSleep can override. To keep a closed MacBook running, use clamshell mode (external display, power, and a keyboard or mouse).
+- **Only idle sleep is prevented by default.** Closing a MacBook's lid, choosing Apple menu › Sleep, pressing the power button, scheduled sleep and low-battery sleep still put the Mac to sleep while NoSleep is active. That is macOS policy for the `-d -i` assertions, not something NoSleep can override. To keep a closed MacBook running, use clamshell mode (external display, power, and a keyboard or mouse), or the opt-in [Keep Awake with Lid Closed](#keep-awake-with-lid-closed).
 - **Time spent asleep does not count.** Both caffeinate's timer and the countdown run on the system uptime clock, which pauses while the Mac sleeps: a 4-hour session interrupted by an hour of sleep ends five hours after it started. The countdown resynchronises on wake.
 - **The screen stays on.** `-d` also keeps the display awake, which holds off the idle screen saver and screen lock for the whole session. On battery, pick a short preset or lower the brightness.
 

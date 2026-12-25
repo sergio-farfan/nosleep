@@ -74,6 +74,7 @@ struct EndedSession: Equatable, Sendable {
 @MainActor
 protocol CaffeinateHandle: AnyObject {
     var isRunning: Bool { get }
+    var processIdentifier: Int32 { get }
     func terminate()
 }
 
@@ -286,6 +287,10 @@ final class CaffeinateManager {
     deinit {
         if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
     }
+
+    /// Pid of the running session's caffeinate, for ClosedLidManager to tie
+    /// itself to; nil when inactive.
+    var sessionPID: Int32? { isActive ? process?.processIdentifier : nil }
 
     // MARK: Presentation
 
