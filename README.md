@@ -123,7 +123,7 @@ Off by default and never remembered: turn it on from the menu for each session. 
 
 **Why it needs root.** The `caffeinate` flags NoSleep uses do not stop lid sleep. The switch that does, `pmset -a disablesleep 1`, is system-wide, needs root and is not documented in `man pmset`, so a macOS update could change it. The setting also survives a restart, so the same root process that sets it stays running until it has changed it back.
 
-**It turns off** when the session ends or is restarted (including picking another duration), when NoSleep quits or crashes, at 20% battery when unplugged, or when macOS reports a serious thermal state. If the lid is closed at that point, NoSleep asks the Mac to sleep. The thermal check runs in the app, so it stops if the app hangs. These are safeguards, not guarantees.
+**It turns off** when the session ends or is restarted (including picking another duration), when NoSleep quits or crashes, at 20% battery when unplugged, or when macOS reports a serious thermal state. If the lid is closed at that point, NoSleep puts the Mac to sleep, unless it is plugged in with a directly connected external display (detected on Apple Silicon only). A Mac left awake that way is not watched afterwards: if you then unplug only the display, check that it sleeps. The thermal check runs in the app, so it stops if the app hangs. These are safeguards, not guarantees.
 
 After a sudden power loss or kernel panic the setting can be left on. NoSleep notices at its next launch and offers to restore it (choose **Later** if another app is keeping sleep off on purpose); by hand:
 

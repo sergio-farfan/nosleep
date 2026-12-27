@@ -56,6 +56,15 @@ enum ClosedLidGuard {
     /// that restores it when `sentinelPID` stops being a caffeinate process
     /// (checked by name, so a recycled pid does not count), or when the battery
     /// reaches the floor.
+    ///
+    /// The kernel does not look at the lid again when `disablesleep` is cleared,
+    /// so a closed Mac must be told to sleep. `desk_setup` spares one in use
+    /// with an external display on AC, the exception xnu itself makes
+    /// (shouldSleepOnClamshellClosed in IOPMrootDomain.cpp). It is checked
+    /// directly because the kernel's own answer was wrong: DesktopMode read No
+    /// and AppleClamshellCausesSleep Yes with two displays in use (macOS 26.7.5,
+    /// 2026-12-26). Displays are found on Apple Silicon only; elsewhere a closed
+    /// Mac is put to sleep.
     static func script(sentinelPID: Int32, tools: Tools = Tools()) -> String {
         """
         export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -77,7 +86,17 @@ enum ClosedLidGuard {
           sleep \(tools.pollSeconds)
           lid=$(\(tools.ioreg) -r -c IOPMrootDomain -d 1)
           case "$lid" in *'"AppleClamshellState" = Yes'*) ;; *) return 0 ;; esac
-          case "$lid" in *'"AppleClamshellCausesSleep" = Yes'*) \(tools.pmset) sleepnow ;; esac
+          case "$lid" in *'"AppleClamshellCausesSleep" = Yes'*) ;; *) return 0 ;; esac
+          desk_setup || \(tools.pmset) sleepnow
+        }
+        desk_setup() {
+          case "$(\(tools.pmset) -g batt)" in *"'AC Power'"*) ;; *) return 1 ;; esac
+          \(tools.ioreg) -r -c IOMobileFramebufferShim -d 1 -w0 | awk '
+            /^\\+-o/ { external = 0; attached = 0 }
+            /"external" = Yes/ { external = 1 }
+            /"DisplayAttributes" = / { attached = 1 }
+            external && attached { found = 1 }
+            END { exit !found }'
         }
         watch() {
           trap '' HUP

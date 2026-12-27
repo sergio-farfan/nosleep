@@ -220,6 +220,33 @@ final class PrivilegedOutcomeTests: XCTestCase {
 final class ClosedLidGuardScriptTests: XCTestCase {
     private var dir: URL!
 
+    // Trimmed from `ioreg -r -c IOMobileFramebufferShim -d 1 -w0`, macOS 26.7.5,
+    // Apple Silicon: a port with nothing attached is still "external".
+    private static let emptyPort = """
+        +-o IOMobileFramebufferShim  <class IOMobileFramebufferShim, id 0x100000660, registered>
+            {
+              "external" = Yes
+              "NormalModeActive" = Yes
+            }
+
+        """
+    /// Modelled, not captured: a built-in panel that also reports attributes.
+    private static let internalPanel = """
+        +-o IOMobileFramebufferShim  <class IOMobileFramebufferShim, id 0x1000006fc, registered>
+            {
+              "DisplayAttributes" = {"SupportsSuspend"=No}
+            }
+
+        """
+    private static let attachedDisplay = """
+        +-o IOMobileFramebufferShim  <class IOMobileFramebufferShim, id 0x1000006f6, registered>
+            {
+              "DisplayAttributes" = {"SupportsSuspend"=No,"ProductAttributes"={"ProductName"="DELL U3415W"}}
+              "external" = Yes
+            }
+
+        """
+
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("nosleep-guard-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -237,7 +264,9 @@ final class ClosedLidGuardScriptTests: XCTestCase {
             esac
             """)
         try stub("fake-ps", "cat \"$D/alive\"")
+        try put("displays", Self.emptyPort)
         try stub("fake-ioreg", """
+            case "$*" in *IOMobileFramebufferShim*) cat "$D/displays"; exit ;; esac
             echo "\\"AppleClamshellCausesSleep\\" = Yes"
             echo "\\"AppleClamshellState\\" = $(cat "$D/lid")"
             """)
@@ -291,11 +320,21 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         XCTAssertEqual(writes(), expected, line: line)
     }
 
+    /// For a guard that is expected to finish: checks its writes only once the
+    /// process is gone, so a late `sleepnow` cannot slip past the assertion.
+    private func waitForEnd(_ expected: [String], line: UInt = #line) throws {
+        let watcher = try XCTUnwrap(Int32(read("watcher").trimmingCharacters(in: .whitespacesAndNewlines)), line: line)
+        let end = Date.now.addingTimeInterval(20)
+        while kill(watcher, 0) == 0, Date.now < end { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertNotEqual(kill(watcher, 0), 0, "guard still running", line: line)
+        XCTAssertEqual(writes(), expected, line: line)
+    }
+
     func testRestoresWhenSentinelEnds() throws {
         XCTAssertEqual(try runGuard(), 0)
         waitFor(["-a disablesleep 1"])
         try put("alive", "")
-        waitFor(["-a disablesleep 1", "-a disablesleep 0"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
     }
 
     /// Restart and shutdown send SIGTERM; the setting would survive the reboot.
@@ -304,28 +343,51 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         try put("lid", "Yes")
         let watcher = try XCTUnwrap(Int32(read("watcher").trimmingCharacters(in: .whitespacesAndNewlines)))
         XCTAssertEqual(kill(watcher, SIGTERM), 0)
-        waitFor(["-a disablesleep 1", "-a disablesleep 0"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
     }
 
     func testRetriesWhenRestoreFails() throws {
         XCTAssertEqual(try runGuard(), 0)
         try put("failonce", "")
         try put("alive", "")
-        waitFor(["-a disablesleep 1", "-a disablesleep 0", "-a disablesleep 0"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "-a disablesleep 0"])
         XCTAssertEqual(read("disabled"), "0")
     }
 
     func testRecycledPIDCountsAsEnded() throws {
         XCTAssertEqual(try runGuard(), 0)
         try put("alive", "/bin/zsh")
-        waitFor(["-a disablesleep 1", "-a disablesleep 0"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
     }
 
     func testRestoringWithLidClosedPutsMacToSleep() throws {
         XCTAssertEqual(try runGuard(), 0)
         try put("lid", "Yes")
         try put("alive", "")
-        waitFor(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
+    }
+
+    func testBuiltInPanelIsNotADeskSetup() throws {
+        try put("displays", Self.internalPanel + Self.emptyPort)
+        try put("lid", "Yes")
+        XCTAssertEqual(try runGuard(), 0)
+        try put("alive", "")
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
+    }
+
+    func testClosedDeskSetupStaysAwakeOnlyOnPower() throws {
+        try put("displays", Self.attachedDisplay + Self.emptyPort)
+        try put("lid", "Yes")
+        XCTAssertEqual(try runGuard(), 0)
+        try put("alive", "")
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
+
+        try put("calls", "")
+        try put("alive", "/usr/bin/caffeinate")
+        try put("batt", "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging;")
+        XCTAssertEqual(try runGuard(), 0)
+        try put("alive", "")
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
     }
 
     func testLowBatteryRestoresOnlyAtFloorWhenUnplugged() throws {
@@ -338,7 +400,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(batteryReads(), seen + 2)
         waitFor(["-a disablesleep 1"])
         try put("batt", "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t20%; discharging;")
-        waitFor(["-a disablesleep 1", "-a disablesleep 0"])
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
     }
 
     func testRefusalsChangeNothing() throws {
