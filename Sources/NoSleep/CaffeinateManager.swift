@@ -241,6 +241,9 @@ final class CaffeinateManager {
 
     // MARK: State
 
+    /// Called after every session that actually started.
+    @ObservationIgnored var onStart: (() -> Void)?
+
     @ObservationIgnored private let launcher: any CaffeinateLaunching
     @ObservationIgnored private let defaults: any DurationStore
     let notifications: any NotificationPosting
@@ -352,6 +355,7 @@ final class CaffeinateManager {
         activeDuration = duration
         isActive = true
         lastEnded = nil   // after a successful launch, so a failed one keeps the cue
+        onStart?()
 
         if duration != .indefinite {
             remainingSeconds = duration.rawValue

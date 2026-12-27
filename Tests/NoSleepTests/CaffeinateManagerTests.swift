@@ -265,6 +265,17 @@ final class CaffeinateManagerStateTests: XCTestCase {
         XCTAssertFalse(m.isActive)
     }
 
+    func testOnStartFiresOnlyForSessionsThatStarted() {
+        let m = makeManager()
+        var started = 0
+        m.onStart = { started += 1 }
+        launcher.failNextLaunch = true
+        m.start()
+        XCTAssertEqual(started, 0)
+        m.start()
+        XCTAssertEqual(started, 1)
+    }
+
     func testFreshStoreSelectsFourHoursAndNoAutoActivate() {
         let m = makeManager()
         XCTAssertEqual(m.selectedDuration, .fourHours)

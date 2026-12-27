@@ -138,8 +138,8 @@ struct MenuBarView: View {
     private func toggleClosedLid() {
         if closedLid.state == .on {
             closedLid.turnOff()
-        } else if MenuBarView.confirmClosedLid(), let pid = manager.sessionPID {
-            closedLid.turnOn(sessionPID: pid)
+        } else if MenuBarView.confirmClosedLid() {
+            closedLid.turnOn(sessionPID: manager.sessionPID)
         }
     }
 

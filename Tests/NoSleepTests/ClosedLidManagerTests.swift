@@ -115,6 +115,76 @@ final class ClosedLidManagerTests: XCTestCase {
         XCTAssertEqual(pending, false)
     }
 
+    func testNothingWrittenMeansAnotherAppsSettingIsLeftAlone() {
+        for outcome in [PrivilegedOutcome.cancelled, .failed(code: -60007)] {
+            system.disabled = false
+            let m = makeManager()
+            m.turnOn(sessionPID: 77)
+            system.disabled = true      // another app, while the prompt was open
+            system.requests.last?.completion(outcome)
+            XCTAssertEqual(m.state, .off, "\(outcome)")
+            XCTAssertEqual(pending, false, "\(outcome)")
+            XCTAssertEqual(launcher.last?.handle.terminateCount, 1, "\(outcome)")
+        }
+    }
+
+    func testQuitWaitsForNormalSleepAndLeavesNoMarker() throws {
+        let m = try makeRunning()
+        var done = 0
+        m.shutDown { done += 1 }
+        XCTAssertEqual(done, 0)
+        XCTAssertEqual(launcher.last?.handle.terminateCount, 1)
+        system.disabled = false
+        m.poll()
+        XCTAssertEqual(done, 1)
+        XCTAssertEqual(pending, false)
+    }
+
+    func testQuitGivesUpAfterGraceAndLeavesTheAlertToTheNextLaunch() throws {
+        let m = try makeRunning()
+        var done = 0, asked = 0
+        m.onStuck = { asked += 1 }
+        m.shutDown { done += 1 }
+        now += 15
+        m.poll()
+        XCTAssertEqual(done, 1)
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(pending, true)
+    }
+
+    func testQuitIsImmediateWhenOff() {
+        var done = 0
+        makeManager().shutDown { done += 1 }
+        XCTAssertEqual(done, 1)
+    }
+
+    func testStaleRestorePromptCannotDropANewerPrompt() throws {
+        store.values["closedLidRestorePending"] = true
+        system.disabled = true
+        let m = makeManager()
+        now += 15
+        m.poll()
+        m.restore()
+        let old = try XCTUnwrap(system.requests.last)
+        system.disabled = false         // cleared by hand, dialog still open
+        m.poll()
+        XCTAssertEqual(old.handle.terminateCount, 1)
+
+        m.turnOn(sessionPID: 77)
+        old.completion(.cancelled)
+        m.turnOff()
+        XCTAssertEqual(system.requests.last?.handle.terminateCount, 1)
+    }
+
+    func testSessionEndedDuringWarningIsExplained() {
+        let m = makeManager()
+        m.turnOn(sessionPID: nil)
+        XCTAssertEqual(m.notice, "Lid mode not started: the session ended")
+        XCTAssertTrue(system.requests.isEmpty)
+        m.clearNotice()
+        XCTAssertNil(m.notice)
+    }
+
     func testScriptRefusalLeavesAnotherAppsSettingAlone() {
         let m = makeManager()
         m.turnOn(sessionPID: 77)
@@ -254,6 +324,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         try put("alive", "/usr/bin/caffeinate")
         try put("batt", "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t9%; charging;")
         try put("lid", "No")
+        try put("causes", "Yes")
         try stub("fake-pmset", """
             echo "$*" >> "$D/calls"
             case "$*" in
@@ -267,7 +338,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         try put("displays", Self.emptyPort)
         try stub("fake-ioreg", """
             case "$*" in *IOMobileFramebufferShim*) cat "$D/displays"; exit ;; esac
-            echo "\\"AppleClamshellCausesSleep\\" = Yes"
+            echo "\\"AppleClamshellCausesSleep\\" = $(cat "$D/causes")"
             echo "\\"AppleClamshellState\\" = $(cat "$D/lid")"
             """)
     }
@@ -363,6 +434,23 @@ final class ClosedLidGuardScriptTests: XCTestCase {
     func testRestoringWithLidClosedPutsMacToSleep() throws {
         XCTAssertEqual(try runGuard(), 0)
         try put("lid", "Yes")
+        try put("alive", "")
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
+    }
+
+    /// A display or another app can make the kernel answer No. That is respected
+    /// on power only: on battery this may be the low-battery cutoff.
+    func testKernelLidAnswerIsIgnoredOnBattery() throws {
+        try put("lid", "Yes")
+        try put("causes", "No")
+        XCTAssertEqual(try runGuard(), 0)
+        try put("alive", "")
+        try waitForEnd(["-a disablesleep 1", "-a disablesleep 0"])
+
+        try put("calls", "")
+        try put("alive", "/usr/bin/caffeinate")
+        try put("batt", "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging;")
+        XCTAssertEqual(try runGuard(), 0)
         try put("alive", "")
         try waitForEnd(["-a disablesleep 1", "-a disablesleep 0", "sleepnow"])
     }

@@ -58,10 +58,11 @@ enum ClosedLidGuard {
     /// reaches the floor.
     ///
     /// The kernel does not look at the lid again when `disablesleep` is cleared,
-    /// so a closed Mac must be told to sleep. `desk_setup` spares one in use
-    /// with an external display on AC, the exception xnu itself makes
-    /// (shouldSleepOnClamshellClosed in IOPMrootDomain.cpp). It is checked
-    /// directly because the kernel's own answer was wrong: DesktopMode read No
+    /// so a closed Mac must be told to sleep: always on battery, whatever the
+    /// kernel says about the lid, because that may be the low-battery cutoff. On
+    /// AC, `display_attached` spares one in use with an external display, the
+    /// exception xnu itself makes (shouldSleepOnClamshellClosed in
+    /// IOPMrootDomain.cpp). It is checked directly because the kernel's own answer was wrong: DesktopMode read No
     /// and AppleClamshellCausesSleep Yes with two displays in use (macOS 26.7.5,
     /// 2026-12-26). Displays are found on Apple Silicon only; elsewhere a closed
     /// Mac is put to sleep.
@@ -86,11 +87,14 @@ enum ClosedLidGuard {
           sleep \(tools.pollSeconds)
           lid=$(\(tools.ioreg) -r -c IOPMrootDomain -d 1)
           case "$lid" in *'"AppleClamshellState" = Yes'*) ;; *) return 0 ;; esac
-          case "$lid" in *'"AppleClamshellCausesSleep" = Yes'*) ;; *) return 0 ;; esac
-          desk_setup || \(tools.pmset) sleepnow
+          case "$(\(tools.pmset) -g batt)" in
+            *"'AC Power'"*)
+              case "$lid" in *'"AppleClamshellCausesSleep" = Yes'*) ;; *) return 0 ;; esac
+              display_attached && return 0 ;;
+          esac
+          \(tools.pmset) sleepnow
         }
-        desk_setup() {
-          case "$(\(tools.pmset) -g batt)" in *"'AC Power'"*) ;; *) return 1 ;; esac
+        display_attached() {
           \(tools.ioreg) -r -c IOMobileFramebufferShim -d 1 -w0 | awk '
             /^\\+-o/ { external = 0; attached = 0 }
             /"external" = Yes/ { external = 1 }
@@ -254,6 +258,7 @@ final class ClosedLidManager {
     @ObservationIgnored private var runToken = 0
     @ObservationIgnored private var restoreDeadline: TimeInterval = 0
     @ObservationIgnored private var reportedStuck = false
+    @ObservationIgnored private var onSettled: (() -> Void)?
     @ObservationIgnored private var timer: Timer?
 
     init(launcher: any CaffeinateLaunching = ProcessCaffeinateLauncher(),
@@ -271,9 +276,14 @@ final class ClosedLidManager {
 
     /// Turn the mode on for the session whose caffeinate is `sessionPID`. Call
     /// only after the user has accepted the warning.
-    func turnOn(sessionPID: Int32) {
+    /// `sessionPID` is nil when the session ended while the warning was open.
+    func turnOn(sessionPID: Int32?) {
         guard state == .off else { return }
         notice = nil
+        guard let sessionPID else {
+            notice = Self.message(for: ClosedLidGuard.ExitCode.sessionGone)
+            return
+        }
         // An unreadable value counts as a refusal: without it there is no way to
         // confirm later that normal sleep came back.
         let current = system.sleepDisabled()
@@ -317,16 +327,31 @@ final class ClosedLidManager {
         beginStopping()
     }
 
+    /// A new session makes the reason the last one lost lid mode stale.
+    func clearNotice() { notice = nil }
+
+    /// Turn off and call `done` once the kernel confirms normal sleep, or once
+    /// the grace period is over. Quitting sooner would leave `pendingKey` set,
+    /// and the next launch could take another app's setting for our leftover.
+    func shutDown(then done: @escaping () -> Void) {
+        turnOff()
+        guard state == .stopping else { return done() }
+        onSettled = done
+    }
+
     /// Clear a leftover setting; asks for the administrator password.
     func restore() {
         guard state == .stuck, prompt == nil else { return }
+        runToken += 1
+        let token = runToken
         do {
             prompt = try system.runPrivileged(
                 ClosedLidGuard.restoreScript,
                 prompt: "NoSleep needs administrator permission to restore normal sleep when the lid is closed."
             ) { [weak self] _ in
-                self?.prompt = nil
-                self?.poll()
+                guard let self, token == runToken else { return }
+                prompt = nil
+                poll()
             }
         } catch {
             Self.log.error("could not restore lid sleep: \(error.localizedDescription, privacy: .public)")
@@ -351,7 +376,11 @@ final class ClosedLidManager {
                 finish()
             } else if state == .stopping, uptime() >= restoreDeadline {
                 state = .stuck
-                if !reportedStuck {
+                if let onSettled {
+                    // Quitting: the flag stays set, so the next launch asks.
+                    self.onSettled = nil
+                    onSettled()
+                } else if !reportedStuck {
                     reportedStuck = true
                     onStuck?()
                 }
@@ -369,17 +398,17 @@ final class ClosedLidManager {
             state = .on
             startTimer()
         case .cancelled:
-            beginStopping()
+            finish()
         case .failed(let code):
             Self.log.error("closed-lid guard failed, code \(code ?? -1, privacy: .public)")
             notice = Self.message(for: code)
-            // These refusals come before the script writes anything, so whatever
+            // Nothing was written: the script refused first, or (AppleScript's
+            // negative codes, such as a failed authorisation) never ran. Whatever
             // the kernel reports now is someone else's setting.
             let refusals = [ClosedLidGuard.ExitCode.sessionGone,
                             ClosedLidGuard.ExitCode.alreadyDisabled,
                             ClosedLidGuard.ExitCode.batteryLow]
-            if let code, refusals.contains(code) {
-                endSentinel()
+            if let code, code < 0 || refusals.contains(code) {
                 finish()
             } else {
                 beginStopping()
@@ -411,11 +440,15 @@ final class ClosedLidManager {
     }
 
     private func finish() {
+        endSentinel()
         defaults.set(false, forKey: Self.pendingKey)
         state = .off
         reportedStuck = false
         timer?.invalidate()
         timer = nil
+        let settled = onSettled
+        onSettled = nil
+        settled?()
     }
 
     private func startTimer() {
