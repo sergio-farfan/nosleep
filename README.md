@@ -65,7 +65,7 @@ See [Build](#build), [Run](#run), and [Install to ~/Applications](#install-to-ap
 - **One-click toggle** — start/stop caffeinate from the menu bar
 - **Auto-activate** — picking a duration starts immediately; re-picking while active restarts with the new duration
 - **Duration presets** — 15 min, 30 min, 1 hr, 2 hr, 4 hr, 8 hr, 10 hr, or Indefinite
-- **Live countdown** — a green dot and the remaining time in the menu while active (e.g. `2h 34m`)
+- **Countdown** — a green dot and the remaining time in the menu while active (e.g. `2h 34m`), up to date each time you open it
 - **Completion notification** — when a timed session ends, a notification offers **Extend 1 hour**; the menu also shows when the last session ended
 - **Start at Login** — registers NoSleep as a login item (System Settings › General › Login Items)
 - **Activate on Launch** — optional: start the saved duration as soon as NoSleep launches

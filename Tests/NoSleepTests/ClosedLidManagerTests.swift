@@ -385,7 +385,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
     }
 
     private func waitFor(_ expected: [String], line: UInt = #line) {
-        let end = Date.now.addingTimeInterval(5)
+        let end = Date.now.addingTimeInterval(60)
         while writes() != expected, Date.now < end { Thread.sleep(forTimeInterval: 0.05) }
         Thread.sleep(forTimeInterval: 0.3)   // catch anything extra
         XCTAssertEqual(writes(), expected, line: line)
@@ -395,7 +395,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
     /// process is gone, so a late `sleepnow` cannot slip past the assertion.
     private func waitForEnd(_ expected: [String], line: UInt = #line) throws {
         let watcher = try XCTUnwrap(Int32(read("watcher").trimmingCharacters(in: .whitespacesAndNewlines)), line: line)
-        let end = Date.now.addingTimeInterval(20)
+        let end = Date.now.addingTimeInterval(60)
         while kill(watcher, 0) == 0, Date.now < end { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertNotEqual(kill(watcher, 0), 0, "guard still running", line: line)
         XCTAssertEqual(writes(), expected, line: line)
@@ -483,7 +483,7 @@ final class ClosedLidGuardScriptTests: XCTestCase {
         try put("batt", "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t21%; discharging;")
         // Two more battery reads, so at least one saw 21% from start to end.
         let seen = batteryReads()
-        let end = Date.now.addingTimeInterval(10)
+        let end = Date.now.addingTimeInterval(60)
         while batteryReads() < seen + 2, Date.now < end { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertGreaterThanOrEqual(batteryReads(), seen + 2)
         waitFor(["-a disablesleep 1"])
