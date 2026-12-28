@@ -40,203 +40,68 @@ So I built **NoSleep** — a tiny macOS menu bar utility that wraps `caffeinate`
 
 ---
 
-## App Entry Point: MenuBarExtra
+## v1.3.0: Closing the Lid
 
-The entire app lives in the menu bar, which SwiftUI makes surprisingly clean with `MenuBarExtra`:
+Until now, closing the lid put the Mac to sleep even with NoSleep active. The `-d` and `-i` flags stop the display and the system from sleeping when idle, and a closing lid is not idle sleep.
 
-```swift
-@main
-struct NoSleepApp: App {
-    @StateObject private var caffeinateManager = CaffeinateManager()
-    @StateObject private var loginManager = LoginItemManager()
+The switch that does cover it is `pmset -a disablesleep 1`. It has three catches: it needs root, `man pmset` does not document it, and macOS saves it to disk, so it survives a restart. If an app sets it and then crashes, the Mac can no longer sleep until someone sets it back.
 
-    var body: some Scene {
-        MenuBarExtra {
-            MenuBarView(manager: caffeinateManager, loginManager: loginManager)
-        } label: {
-            Image(systemName: caffeinateManager.isActive
-                  ? "cup.and.saucer.fill"
-                  : "cup.and.saucer")
-        }
-    }
-}
+### Read this before you turn it on
+
+- **Heat.** A closed Mac cools less well. Never put it in a bag, sleeve or drawer while this is on.
+- **Battery.** It keeps draining, and unsaved work is at risk if it runs out.
+- **No sleep at all.** Apple menu › Sleep stops working too.
+- **Security.** Closing the lid may no longer lock the Mac.
+
+NoSleep shows this warning every time, with Cancel as the default button. It never remembers the choice: a new session starts with the option off.
+
+![NoSleep's warning before closed-lid mode: heat, battery, no sleep at all, locking and administrator permission, with Turn On and Cancel buttons](https://raw.githubusercontent.com/sergio-farfan/nosleep/main/assets/screenshot-lid-warning-1.3.png)
+
+### Who turns it back off?
+
+The app cannot promise to, because it is not root and it can crash. So the root script that sets the switch stays running until it has cleared it.
+
+The script needs to know when the session is over. NoSleep starts a second `caffeinate` whose only job is to exit at the right moment:
+
+```text
+NoSleep  <-  caffeinate -d -i -w <NoSleep>  <-  caffeinate -i -w <session>  <-  root script
 ```
 
-That's the whole entry point. `MenuBarExtra` handles all the menu bar plumbing — no `NSStatusItem`, no AppKit boilerplate. The icon toggles between a filled and outlined cup based on whether caffeinate is running.
+Each process watches the one to its left. If the timer ends, or you click Stop, quit, or force-quit the app, the chain ends and the script restores normal sleep:
 
-Setting `LSUIElement: true` in `Info.plist` hides the Dock icon and removes the main window entirely.
-
----
-
-## Core Logic: CaffeinateManager
-
-The heart of the app is `CaffeinateManager` — an `@MainActor` `ObservableObject` that manages the `caffeinate` child process and a countdown timer.
-
-### Spawning the Process
-
-```swift
-func start() {
-    stop()
-
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
-
-    var args = ["-d", "-i"]
-    if selectedDuration != .indefinite {
-        args += ["-t", "\(selectedDuration.rawValue)"]
-        remainingSeconds = selectedDuration.rawValue
-    }
-    proc.arguments = args
-
-    proc.terminationHandler = { [weak self] _ in
-        Task { @MainActor [weak self] in
-            self?.handleTermination()
-        }
-    }
-
-    try? proc.run()
-    process = proc
-    isActive = true
-
-    if selectedDuration != .indefinite {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.tick()
-            }
-        }
-    }
-}
+```sh
+pmset -a disablesleep 1
+while alive; do sleep 2; done
+pmset -a disablesleep 0
 ```
 
-A few things worth noting:
+The real loop also stops at 20% battery when the Mac is unplugged. The app ends the mode if macOS reports a serious thermal state. When I force-quit NoSleep with the mode on, normal sleep was back about three seconds later.
 
-**`-d -i` flags** — `-d` prevents the display from sleeping, `-i` prevents idle sleep. Together they cover the common use cases.
+A sudden power loss is the one case no process can clean up after. NoSleep leaves itself a marker, and offers to restore normal sleep the next time it opens.
 
-**`-t <seconds>`** — when a duration is selected, caffeinate self-terminates after that many seconds. The app also runs a `Timer` in parallel to track remaining time for the UI.
+### Clearing the switch does not put a closed Mac to sleep
 
-**`terminationHandler`** — if caffeinate exits on its own (duration expired, or the system killed it), this handler fires and cleans up app state. The `Task { @MainActor in ... }` pattern bridges from the background callback thread into the main actor, which Swift 6 strict concurrency requires. (In v1.1.0 this handler grew a *run-token* guard — more on why below.)
+macOS does not check the lid again when `disablesleep` is cleared, so a Mac whose session ended inside a bag would stay awake. The script therefore runs `pmset sleepnow` if the lid is closed.
 
-### Duration Options
+That would be wrong at a desk. With the lid closed, power connected and two external displays in use, macOS still reported that a closed lid should cause sleep. NoSleep now checks for power and an external display itself, and leaves the Mac on when it finds both. Display detection works on Apple Silicon only.
 
-Durations are a typed enum with raw values in seconds:
+### The highlight that got stuck
 
-```swift
-enum SleepDuration: Int, CaseIterable, Identifiable, Sendable {
-    case fifteenMin = 900
-    case thirtyMin  = 1800
-    case oneHour    = 3600
-    case twoHours   = 7200
-    case fourHours  = 14400
-    case eightHours = 28800
-    case tenHours   = 36000
-    case indefinite = 0
-}
-```
+During a timed session, moving the pointer slowly up across a separator left the blue highlight between two items. It never happened in an Indefinite session, and that was the clue: the countdown.
 
-The selected duration is persisted in `UserDefaults` so the preference survives app restarts.
+In 1.2.0 I [made the countdown tick](#the-countdown-that-froze-while-you-looked-at-it) while the menu was open. Each tick changed the status line, and SwiftUI replaces a changed item in an open `MenuBarExtra` menu. Another project [measured the same behaviour](https://github.com/incognitojam/timeline/pull/556) on macOS 26. The time shown now stays still while the menu is open and is up to date each time you open it.
 
----
+### What is tested, and what is not
 
-## Login Item: LaunchAgent Plist
+The suite grew from 87 to 120 tests. They run the real root script under `/bin/sh` against stand-ins for `pmset`, `ps` and `ioreg`, so no test needs root or changes the Mac's settings.
 
-> **Correction (v1.2.0):** this section describes NoSleep ≤ 1.1.0. `SMAppService` does **not** require a sandboxed app — that was my mistake — and the plist approach below broke silently whenever the bundle moved (the path is baked in at enable time) and reported "enabled" purely from the file's existence. Since 1.2.0 NoSleep uses `SMAppService.mainApp`, reads the real Background Task Management status, and carries an existing plist's setting over when launched from an installed copy — see [Start at Login, done properly](#start-at-login-done-properly) below.
-
-NoSleep 1.1.0 wrote a `LaunchAgent` plist directly to `~/Library/LaunchAgents/`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.nosleep.app</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/Users/you/Applications/NoSleep.app/Contents/MacOS/NoSleep</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-</dict>
-</plist>
-```
-
-This approach works without sandboxing and gives full control over the plist.
-
----
-
-## v1.1.0: Auto-Activate, Completion Alerts, and a Real Download
-
-### Pick a duration → it just starts
-
-Originally you picked a duration and then clicked Start. Now selecting any preset activates immediately:
-
-```swift
-func changeDuration(_ duration: SleepDuration) {
-    selectedDuration = duration
-    start()   // auto-activate on selection (re-selecting restarts the timer)
-}
-```
-
-### A completion notification you can act on
-
-When a timed session ends, NoSleep posts a notification with an **Extend 1 hour** action, using `UserNotifications`:
-
-```swift
-let extend = UNNotificationAction(identifier: "EXTEND_1H",
-                                  title: "Extend 1 hour", options: [])
-let category = UNNotificationCategory(identifier: "SESSION_COMPLETE",
-                                      actions: [extend],
-                                      intentIdentifiers: [], options: [])
-UNUserNotificationCenter.current().setNotificationCategories([category])
-```
-
-Tapping **Extend 1 hour** starts a fresh one-hour session. One gotcha: the delegate has to be registered **at launch** — Apple requires it *before the app finishes launching*, so doing it lazily when the menu first opens can drop the action response.
-
-### The stale-termination trap
-
-Here's the interesting bug the notification surfaced. `caffeinate` runs as a child process; when it exits, its `terminationHandler` fires on a background thread. But that handler fires for *three* different reasons: the timer expired (→ notify), the user hit Stop (→ don't notify), or a **restart** replaced the process (→ don't notify, and don't clobber the new session's state).
-
-The restart case is a classic async race: `start()` calls `stop()` (terminating the old process), then launches a new one — but the old process's termination callback arrives *later*, after the new session is already live. A naive "was this a user stop?" flag misfires.
-
-The fix is a monotonic **run token**. Each `start()` bumps a counter, and the termination handler captures the value it was launched with:
-
-```swift
-func start() {
-    stop()
-    runToken += 1
-    let token = runToken
-    // ...spawn caffeinate...
-    proc.terminationHandler = { [weak self] _ in
-        Task { @MainActor [weak self] in self?.handleTermination(token: token) }
-    }
-}
-
-private func handleTermination(token: Int) {
-    guard token == runToken else { return }   // stale (restarted) — ignore it
-    // ...decide natural-expiry vs user-stop, then maybe post the notification
-}
-```
-
-Because the main actor runs `start()` synchronously through the token bump, any stale handler that arrives afterward sees a token that no longer matches — and bails out before touching the new session or firing a notification. The whole "should this fire?" decision is a small pure function, which made it easy to unit-test in isolation.
-
-### Download-and-run distribution
-
-The biggest change for users: NoSleep now ships a real `.dmg`. The entire pipeline uses only tooling that's already on every Mac — no third-party dependencies:
-
-- **App icon** — a small AppKit script renders the `cup.and.saucer.fill` SF Symbol onto a gradient squircle, then `sips` + `iconutil` turn it into `AppIcon.icns`.
-- **Universal binary** — `swift build -c release --arch arm64 --arch x86_64`.
-- **Styled DMG** — `hdiutil` plus a little AppleScript lay out the window: the app on the left, an arrow to an Applications drop-target, a background image, and a volume icon.
-
-Because it's ad-hoc signed (not notarized), the first launch needs a one-time Gatekeeper nudge:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/NoSleep.app
-```
+By hand, on an Apple Silicon MacBook with macOS 26.7.5, I checked a closed lid on battery, Stop, Quit, Force Quit and the desk setup. I have not checked by hand a timer running out with the lid closed, the battery and thermal cutoffs, or an Intel Mac.
 
 ---
 
 ## v1.2.0: Eight Bugs, a Login Item Rewrite, and 87 Tests
 
-Before this release I ran an automated, multi-agent code review over the whole repository: ten lens-specific reviewers, every bug and medium-severity finding checked by three adversarial verifiers (reproduce / skeptic / impact) and lower-severity items by one, then two further verification passes over the fixes themselves. It found more than I expected in about 500 lines of app Swift plus the scripts around it. The snippets earlier in this article show the 1.1.0 code; here is what changed and why.
+Before this release I ran an automated, multi-agent code review over the whole repository: ten lens-specific reviewers, every bug and medium-severity finding checked by three adversarial verifiers (reproduce / skeptic / impact) and lower-severity items by one, then two further verification passes over the fixes themselves. It found more than I expected in about 500 lines of app Swift plus the scripts around it. The snippets in the [v1.1.0](#v110-autoactivate-completion-alerts-and-a-real-download) and [v1.0.0](#v100-the-first-version) sections show the code before these fixes; here is what changed and why.
 
 ### The default that was secretly "Indefinite"
 
@@ -331,7 +196,7 @@ There is also a test that runs the real launcher against `/usr/bin/true`, `/usr/
 
 ### Start at Login, done properly
 
-The LaunchAgent approach I described above was wrong twice. `SMAppService` never required a sandbox. And baking `Bundle.main.executablePath` into a plist meant the login item broke silently the moment the app moved — say, from the mounted DMG to Applications — while the toggle stayed checked because the file still existed.
+The [LaunchAgent approach](#login-item-launchagent-plist) of the earlier versions was wrong twice. `SMAppService` never required a sandbox. And baking `Bundle.main.executablePath` into a plist meant the login item broke silently the moment the app moved — say, from the mounted DMG to Applications — while the toggle stayed checked because the file still existed.
 
 1.2.0 uses `SMAppService.mainApp`. The toggle reflects the real Background Task Management status, refreshed every time the menu opens; if the item needs your approval a caption says so, and clicking the toggle takes you to System Settings › Login Items instead of trying to re-register. An existing 1.1.0 plist is migrated when the app is launched from an installed copy. If the old agent was still on, the plist is only deleted once the new registration is actually `.enabled` — while it awaits your approval the plist stays and a later launch finishes the job. If you had already switched the old agent off under Login Items, the plist is removed without registering anything, so "off" carries over. Either way nobody loses the setting on upgrade. The migration decision is a pure function with its own tests, because the first version of it had a bug the review's second pass caught: it treated "registered, awaiting approval" as "the user turned it off".
 
@@ -372,62 +237,197 @@ The tap side is automated too: pushing a version tag builds the DMG, publishes t
 
 ---
 
-## v1.3.0: Closing the Lid
+## v1.1.0: Auto-Activate, Completion Alerts, and a Real Download
 
-Until now, closing the lid put the Mac to sleep even with NoSleep active. The `-d` and `-i` flags stop the display and the system from sleeping when idle, and a closing lid is not idle sleep.
+### Pick a duration → it just starts
 
-The switch that does cover it is `pmset -a disablesleep 1`. It has three catches: it needs root, `man pmset` does not document it, and macOS saves it to disk, so it survives a restart. If an app sets it and then crashes, the Mac can no longer sleep until someone sets it back.
+Originally you picked a duration and then clicked Start. Now selecting any preset activates immediately:
 
-### Read this before you turn it on
-
-- **Heat.** A closed Mac cools less well. Never put it in a bag, sleeve or drawer while this is on.
-- **Battery.** It keeps draining, and unsaved work is at risk if it runs out.
-- **No sleep at all.** Apple menu › Sleep stops working too.
-- **Security.** Closing the lid may no longer lock the Mac.
-
-NoSleep shows this warning every time, with Cancel as the default button. It never remembers the choice: a new session starts with the option off.
-
-![NoSleep's warning before closed-lid mode: heat, battery, no sleep at all, locking and administrator permission, with Turn On and Cancel buttons](https://raw.githubusercontent.com/sergio-farfan/nosleep/main/assets/screenshot-lid-warning-1.3.png)
-
-### Who turns it back off?
-
-The app cannot promise to, because it is not root and it can crash. So the root script that sets the switch stays running until it has cleared it.
-
-The script needs to know when the session is over. NoSleep starts a second `caffeinate` whose only job is to exit at the right moment:
-
-```text
-NoSleep  <-  caffeinate -d -i -w <NoSleep>  <-  caffeinate -i -w <session>  <-  root script
+```swift
+func changeDuration(_ duration: SleepDuration) {
+    selectedDuration = duration
+    start()   // auto-activate on selection (re-selecting restarts the timer)
+}
 ```
 
-Each process watches the one to its left. If the timer ends, or you click Stop, quit, or force-quit the app, the chain ends and the script restores normal sleep:
+### A completion notification you can act on
 
-```sh
-pmset -a disablesleep 1
-while alive; do sleep 2; done
-pmset -a disablesleep 0
+When a timed session ends, NoSleep posts a notification with an **Extend 1 hour** action, using `UserNotifications`:
+
+```swift
+let extend = UNNotificationAction(identifier: "EXTEND_1H",
+                                  title: "Extend 1 hour", options: [])
+let category = UNNotificationCategory(identifier: "SESSION_COMPLETE",
+                                      actions: [extend],
+                                      intentIdentifiers: [], options: [])
+UNUserNotificationCenter.current().setNotificationCategories([category])
 ```
 
-The real loop also stops at 20% battery when the Mac is unplugged. The app ends the mode if macOS reports a serious thermal state. When I force-quit NoSleep with the mode on, normal sleep was back about three seconds later.
+Tapping **Extend 1 hour** starts a fresh one-hour session. One gotcha: the delegate has to be registered **at launch** — Apple requires it *before the app finishes launching*, so doing it lazily when the menu first opens can drop the action response.
 
-A sudden power loss is the one case no process can clean up after. NoSleep leaves itself a marker, and offers to restore normal sleep the next time it opens.
+### The stale-termination trap
 
-### Clearing the switch does not put a closed Mac to sleep
+Here's the interesting bug the notification surfaced. `caffeinate` runs as a child process; when it exits, its `terminationHandler` fires on a background thread. But that handler fires for *three* different reasons: the timer expired (→ notify), the user hit Stop (→ don't notify), or a **restart** replaced the process (→ don't notify, and don't clobber the new session's state).
 
-macOS does not check the lid again when `disablesleep` is cleared, so a Mac whose session ended inside a bag would stay awake. The script therefore runs `pmset sleepnow` if the lid is closed.
+The restart case is a classic async race: `start()` calls `stop()` (terminating the old process), then launches a new one — but the old process's termination callback arrives *later*, after the new session is already live. A naive "was this a user stop?" flag misfires.
 
-That would be wrong at a desk. With the lid closed, power connected and two external displays in use, macOS still reported that a closed lid should cause sleep. NoSleep now checks for power and an external display itself, and leaves the Mac on when it finds both. Display detection works on Apple Silicon only.
+The fix is a monotonic **run token**. Each `start()` bumps a counter, and the termination handler captures the value it was launched with:
 
-### The highlight that got stuck
+```swift
+func start() {
+    stop()
+    runToken += 1
+    let token = runToken
+    // ...spawn caffeinate...
+    proc.terminationHandler = { [weak self] _ in
+        Task { @MainActor [weak self] in self?.handleTermination(token: token) }
+    }
+}
 
-During a timed session, moving the pointer slowly up across a separator left the blue highlight between two items. It never happened in an Indefinite session, and that was the clue: the countdown.
+private func handleTermination(token: Int) {
+    guard token == runToken else { return }   // stale (restarted) — ignore it
+    // ...decide natural-expiry vs user-stop, then maybe post the notification
+}
+```
 
-In 1.2.0 I made the countdown tick while the menu was open. Each tick changed the status line, and SwiftUI replaces a changed item in an open `MenuBarExtra` menu. Another project [measured the same behaviour](https://github.com/incognitojam/timeline/pull/556) on macOS 26. The time shown now stays still while the menu is open and is up to date each time you open it.
+Because the main actor runs `start()` synchronously through the token bump, any stale handler that arrives afterward sees a token that no longer matches — and bails out before touching the new session or firing a notification. The whole "should this fire?" decision is a small pure function, which made it easy to unit-test in isolation.
 
-### What is tested, and what is not
+### Download-and-run distribution
 
-The suite grew from 87 to 120 tests. They run the real root script under `/bin/sh` against stand-ins for `pmset`, `ps` and `ioreg`, so no test needs root or changes the Mac's settings.
+The biggest change for users: NoSleep now ships a real `.dmg`. The entire pipeline uses only tooling that's already on every Mac — no third-party dependencies:
 
-By hand, on an Apple Silicon MacBook with macOS 26.7.5, I checked a closed lid on battery, Stop, Quit, Force Quit and the desk setup. I have not checked by hand a timer running out with the lid closed, the battery and thermal cutoffs, or an Intel Mac.
+- **App icon** — a small AppKit script renders the `cup.and.saucer.fill` SF Symbol onto a gradient squircle, then `sips` + `iconutil` turn it into `AppIcon.icns`.
+- **Universal binary** — `swift build -c release --arch arm64 --arch x86_64`.
+- **Styled DMG** — `hdiutil` plus a little AppleScript lay out the window: the app on the left, an arrow to an Applications drop-target, a background image, and a volume icon.
+
+Because it's ad-hoc signed (not notarized), the first launch needs a one-time Gatekeeper nudge:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/NoSleep.app
+```
+
+---
+
+## v1.0.0: The First Version
+
+This is how the app started. Later versions replaced parts of this code, as noted.
+
+### App Entry Point: MenuBarExtra
+
+The entire app lives in the menu bar, which SwiftUI makes surprisingly clean with `MenuBarExtra`:
+
+```swift
+@main
+struct NoSleepApp: App {
+    @StateObject private var caffeinateManager = CaffeinateManager()
+    @StateObject private var loginManager = LoginItemManager()
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuBarView(manager: caffeinateManager, loginManager: loginManager)
+        } label: {
+            Image(systemName: caffeinateManager.isActive
+                  ? "cup.and.saucer.fill"
+                  : "cup.and.saucer")
+        }
+    }
+}
+```
+
+That's the whole entry point. `MenuBarExtra` handles all the menu bar plumbing — no `NSStatusItem`, no AppKit boilerplate. The icon toggles between a filled and outlined cup based on whether caffeinate is running.
+
+Setting `LSUIElement: true` in `Info.plist` hides the Dock icon and removes the main window entirely.
+
+### Core Logic: CaffeinateManager
+
+The heart of the app is `CaffeinateManager` — an `@MainActor` `ObservableObject` that manages the `caffeinate` child process and a countdown timer.
+
+### Spawning the Process
+
+```swift
+func start() {
+    stop()
+
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+
+    var args = ["-d", "-i"]
+    if selectedDuration != .indefinite {
+        args += ["-t", "\(selectedDuration.rawValue)"]
+        remainingSeconds = selectedDuration.rawValue
+    }
+    proc.arguments = args
+
+    proc.terminationHandler = { [weak self] _ in
+        Task { @MainActor [weak self] in
+            self?.handleTermination()
+        }
+    }
+
+    try? proc.run()
+    process = proc
+    isActive = true
+
+    if selectedDuration != .indefinite {
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tick()
+            }
+        }
+    }
+}
+```
+
+A few things worth noting:
+
+**`-d -i` flags** — `-d` prevents the display from sleeping, `-i` prevents idle sleep. Together they cover the common use cases.
+
+**`-t <seconds>`** — when a duration is selected, caffeinate self-terminates after that many seconds. The app also runs a `Timer` in parallel to track remaining time for the UI.
+
+**`terminationHandler`** — if caffeinate exits on its own (duration expired, or the system killed it), this handler fires and cleans up app state. The `Task { @MainActor in ... }` pattern bridges from the background callback thread into the main actor, which Swift 6 strict concurrency requires. (In v1.1.0 this handler grew a *run-token* guard: see [The stale-termination trap](#the-stale-termination-trap).)
+
+### Duration Options
+
+Durations are a typed enum with raw values in seconds:
+
+```swift
+enum SleepDuration: Int, CaseIterable, Identifiable, Sendable {
+    case fifteenMin = 900
+    case thirtyMin  = 1800
+    case oneHour    = 3600
+    case twoHours   = 7200
+    case fourHours  = 14400
+    case eightHours = 28800
+    case tenHours   = 36000
+    case indefinite = 0
+}
+```
+
+The selected duration is persisted in `UserDefaults` so the preference survives app restarts.
+
+### Login Item: LaunchAgent Plist
+
+> **Correction (v1.2.0):** this section describes NoSleep ≤ 1.1.0. `SMAppService` does **not** require a sandboxed app — that was my mistake — and the plist approach below broke silently whenever the bundle moved (the path is baked in at enable time) and reported "enabled" purely from the file's existence. Since 1.2.0 NoSleep uses `SMAppService.mainApp`, reads the real Background Task Management status, and carries an existing plist's setting over when launched from an installed copy — see [Start at Login, done properly](#start-at-login-done-properly).
+
+NoSleep 1.1.0 wrote a `LaunchAgent` plist directly to `~/Library/LaunchAgents/`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nosleep.app</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/you/Applications/NoSleep.app/Contents/MacOS/NoSleep</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
+```
+
+This approach works without sandboxing and gives full control over the plist.
 
 ---
 
