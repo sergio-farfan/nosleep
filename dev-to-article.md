@@ -231,7 +231,7 @@ brew install --cask sergio-farfan/tap/nosleep   # first time: accept the prompt 
 brew upgrade --cask nosleep                      # later updates
 ```
 
-Or download the DMG from the [latest release](https://github.com/sergio-farfan/nosleep/releases/latest) — universal (Apple Silicon + Intel), macOS 14+ — open it and drag **NoSleep** onto Applications. Either way, do the one-time Gatekeeper step in [Build & Install](#build-install) below; because releases are ad-hoc signed, macOS asks again after each upgrade. Upgrading from 1.1.0 or from the earlier 1.2.0 build just means replacing the app (Homebrew does it for you); your Start at Login setting is carried over, and the new copy quits the old one.
+Or download the DMG from the [latest release](https://github.com/sergio-farfan/nosleep/releases/latest) — universal (Apple Silicon + Intel), macOS 14+ — open it and drag **NoSleep** onto Applications. Either way, do the one-time Gatekeeper step in [Build & Install](#build-amp-install) below; because releases are ad-hoc signed, macOS asks again after each upgrade. Upgrading from 1.1.0 or from the earlier 1.2.0 build just means replacing the app (Homebrew does it for you); your Start at Login setting is carried over, and the new copy quits the old one.
 
 The tap side is automated too: pushing a version tag builds the DMG, publishes the GitHub Release with a `.sha256` sidecar, and fires a `repository_dispatch` at the tap repository, whose workflow rewrites the cask's `version` and `sha256`, re-validates it on a clean runner, and pushes — so `brew upgrade` sees a new NoSleep soon after a release, with no hand-edited formula.
 
