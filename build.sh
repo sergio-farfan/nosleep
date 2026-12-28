@@ -4,9 +4,9 @@
 #  File         : build.sh
 #  Description  : Builds the universal NoSleep.app bundle with Info.plist, icon and licence
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 1.2.0
+#  Version      : 1.3.0
 #  Created      : 2026-03-02
-#  Updated      : 2026-12-04
+#  Updated      : 2026-12-28
 #  License      : GPL-3.0-or-later (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/nosleep
 #  Runtime      : Bash
@@ -23,7 +23,8 @@ BUNDLE_ID="com.nosleep.app"
 # from Info.plist). 1.2.0: Start at Login moved from a LaunchAgent plist to
 # SMAppService with migration, 4-hour first-run default, -w orphan protection,
 # drift-free countdown; README/install.sh call "≤ 1.1.0" the LaunchAgent era.
-VERSION="1.2.0"
+# 1.3.0: opt-in Keep Awake with Lid Closed.
+VERSION="1.3.0"
 MIN_MACOS="14.0"   # keep in sync with Package.swift platforms .macOS(.v14)
 ARCH_FLAGS="--arch arm64 --arch x86_64"
 
