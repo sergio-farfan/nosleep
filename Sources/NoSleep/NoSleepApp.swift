@@ -19,6 +19,24 @@
 import os
 import SwiftUI
 
+/// Holds every normal quit (menu, logout, quit event) until lid sleep is back.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var closedLid: ClosedLidManager?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let closedLid = Self.closedLid else { return .terminateNow }
+        var settled = false
+        var waiting = false
+        closedLid.shutDown {
+            settled = true
+            if waiting { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        waiting = !settled
+        return settled ? .terminateNow : .terminateLater
+    }
+}
+
 @main
 struct NoSleepApp: App {
     nonisolated private static let log = Logger(subsystem: "com.nosleep.app", category: "app")
@@ -29,8 +47,10 @@ struct NoSleepApp: App {
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("NoSleep/instance.lock")
 
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var caffeinateManager: CaffeinateManager
     @State private var loginManager: LoginItemManager
+    @State private var closedLidManager: ClosedLidManager
 
     init() {
         // Single instance. launchd (the ≤ 1.1.0 LaunchAgent), Background Task
@@ -61,13 +81,23 @@ struct NoSleepApp: App {
                 Self.log.error("instance lock unavailable (errno \(code, privacy: .public)); continuing without the single-instance guard")
             }
         }
-        _caffeinateManager = State(initialValue: CaffeinateManager())
+        let caffeinate = CaffeinateManager()
+        _caffeinateManager = State(initialValue: caffeinate)
         _loginManager = State(initialValue: LoginItemManager())
+        let closedLid = ClosedLidManager()
+        closedLid.onStuck = { [weak closedLid] in
+            guard let closedLid else { return }
+            MenuBarView.showLidRestore(closedLid)
+        }
+        caffeinate.onStart = { [weak closedLid] in closedLid?.clearNotice() }
+        AppDelegate.closedLid = closedLid
+        _closedLidManager = State(initialValue: closedLid)
     }
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView(manager: caffeinateManager, loginManager: loginManager)
+            MenuBarView(manager: caffeinateManager, loginManager: loginManager,
+                        closedLid: closedLidManager)
         } label: {
             Image(systemName: caffeinateManager.isActive
                   ? "cup.and.saucer.fill"

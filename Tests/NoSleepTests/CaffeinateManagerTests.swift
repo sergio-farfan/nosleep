@@ -25,6 +25,7 @@ import XCTest
 @MainActor
 final class FakeHandle: CaffeinateHandle {
     private(set) var isRunning = true
+    let processIdentifier: Int32 = 4242
     private(set) var terminateCount = 0
     func terminate() {
         terminateCount += 1
@@ -262,6 +263,17 @@ final class CaffeinateManagerStateTests: XCTestCase {
         // And the production default init path (real NotificationManager) is safe.
         let m = CaffeinateManager(launcher: launcher, defaults: store)
         XCTAssertFalse(m.isActive)
+    }
+
+    func testOnStartFiresOnlyForSessionsThatStarted() {
+        let m = makeManager()
+        var started = 0
+        m.onStart = { started += 1 }
+        launcher.failNextLaunch = true
+        m.start()
+        XCTAssertEqual(started, 0)
+        m.start()
+        XCTAssertEqual(started, 1)
     }
 
     func testFreshStoreSelectsFourHoursAndNoAutoActivate() {
@@ -583,6 +595,32 @@ final class CaffeinateManagerStateTests: XCTestCase {
         wait(for: [invalidated], timeout: 1)
         XCTAssertGreaterThanOrEqual(m.menuOpenedAt, before)
         XCTAssertTrue(m.statusText.hasPrefix("Kept awake for 2 hours — ended "), m.statusText)
+    }
+
+    /// A status line that changes in an open menu makes SwiftUI replace its item,
+    /// which strands the highlight, so nothing it observes may change until the
+    /// menu closes. The session itself keeps counting.
+    func testCountdownTextHoldsStillWhileTheMenuIsOpen() {
+        let m = makeManager()
+        var now: TimeInterval = 1000
+        m.uptime = { now }
+        m.start(duration: .fifteenMin)
+        now += 10
+        m.tick()
+        XCTAssertEqual(m.statusText, "Active — 14m 50s left")
+
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: NSMenu())
+        let unchanged = expectation(description: "status line invalidated while the menu is open")
+        unchanged.isInverted = true
+        withObservationTracking { _ = m.statusText } onChange: { unchanged.fulfill() }
+        now += 20
+        m.tick()
+        wait(for: [unchanged], timeout: 0.1)
+        XCTAssertEqual(m.statusText, "Active — 14m 50s left")
+        XCTAssertEqual(m.remainingSeconds, 870)
+
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        XCTAssertEqual(m.statusText, "Active — 14m 30s left")
     }
 
     // Notification permission surfacing

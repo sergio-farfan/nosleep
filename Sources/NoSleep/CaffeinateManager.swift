@@ -74,6 +74,7 @@ struct EndedSession: Equatable, Sendable {
 @MainActor
 protocol CaffeinateHandle: AnyObject {
     var isRunning: Bool { get }
+    var processIdentifier: Int32 { get }
     func terminate()
 }
 
@@ -140,6 +141,11 @@ final class CaffeinateManager {
     /// on every tick so missed timer fires (menu open, main-thread stall,
     /// system sleep) resynchronise instead of accumulating drift.
     private(set) var remainingSeconds: Int = 0
+    /// `remainingSeconds` as the menu shows it: held still while the menu is
+    /// open. SwiftUI replaces a changed item in an open `.menu`-style
+    /// MenuBarExtra, and replacing one every second left the highlight stranded
+    /// on separators when the pointer moved up across them (macOS 26.7.5).
+    private(set) var shownRemainingSeconds: Int = 0
     /// The duration of the session that is currently running (nil when inactive).
     /// Distinct from `selectedDuration`: "Extend 1 hour" runs a 1-hour session
     /// without touching the user's saved preference.
@@ -240,6 +246,9 @@ final class CaffeinateManager {
 
     // MARK: State
 
+    /// Called after every session that actually started.
+    @ObservationIgnored var onStart: (() -> Void)?
+
     @ObservationIgnored private let launcher: any CaffeinateLaunching
     @ObservationIgnored private let defaults: any DurationStore
     let notifications: any NotificationPosting
@@ -250,7 +259,8 @@ final class CaffeinateManager {
     @ObservationIgnored private var runToken = 0
     @ObservationIgnored private var didRunLaunchHook = false
     // nonisolated(unsafe) so deinit (nonisolated) may read it to remove the observer.
-    @ObservationIgnored nonisolated(unsafe) private var menuObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var menuObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var menuIsOpen = false
     /// Uptime-clock deadline of the current timed session. Same clock family as
     /// caffeinate's dispatch-time-based `-t`, so both pause during system sleep.
     @ObservationIgnored private var deadlineUptime: TimeInterval = 0
@@ -272,20 +282,34 @@ final class CaffeinateManager {
         // Each time the menu opens: stamp the open (so clock-derived text is
         // re-evaluated) and re-check notification permission, so a change made
         // in System Settings is reflected without relaunching.
-        menuObserver = NotificationCenter.default.addObserver(
+        menuObservers.append(NotificationCenter.default.addObserver(
             forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.menuIsOpen = true
                 self.menuOpenedAt = .now
                 self.notifications.refreshAuthorizationStatus()
             }
-        }
+        })
+        menuObservers.append(NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.menuIsOpen = false
+                self.shownRemainingSeconds = self.remainingSeconds
+            }
+        })
     }
 
     deinit {
-        if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+        menuObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
+
+    /// Pid of the running session's caffeinate, for ClosedLidManager to tie
+    /// itself to; nil when inactive.
+    var sessionPID: Int32? { isActive ? process?.processIdentifier : nil }
 
     // MARK: Presentation
 
@@ -293,7 +317,7 @@ final class CaffeinateManager {
     /// (the indefinite wording lives in `statusText`).
     var formattedRemaining: String {
         guard isActive, activeDuration != .indefinite else { return "" }
-        return Self.format(seconds: remainingSeconds)
+        return Self.format(seconds: shownRemainingSeconds)
     }
 
     /// What the Duration menu checks: the running session while one is active
@@ -347,11 +371,13 @@ final class CaffeinateManager {
         activeDuration = duration
         isActive = true
         lastEnded = nil   // after a successful launch, so a failed one keeps the cue
+        onStart?()
 
         if duration != .indefinite {
             remainingSeconds = duration.rawValue
+            shownRemainingSeconds = remainingSeconds
             deadlineUptime = uptime() + Double(duration.rawValue)
-            // .common so the countdown keeps ticking while the NSMenu is open
+            // .common so the session keeps counting while the NSMenu is open
             // (menu tracking runs the main run loop in NSEventTrackingRunLoopMode,
             // where .default-mode timers never fire).
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -418,6 +444,7 @@ final class CaffeinateManager {
     func tick() {
         guard isActive, timer != nil else { return }
         remainingSeconds = Self.remainingSeconds(deadline: deadlineUptime, now: uptime())
+        if !menuIsOpen { shownRemainingSeconds = remainingSeconds }
         if remainingSeconds <= 0 {
             timer?.invalidate()
             timer = nil
