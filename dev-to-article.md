@@ -2,8 +2,10 @@ Have you ever been mid-presentation, watching a long build compile, or waiting f
 
 So I built **NoSleep** — a tiny macOS menu bar utility that wraps `caffeinate` in a one-click toggle. No Dock icon. No main window. Just a cup icon in your menu bar.
 
-![NoSleep menu bar dropdown](https://raw.githubusercontent.com/sergio-farfan/nosleep/61b7b5a3e0c6d021656bc61f7ecd30a5a904690b/assets/screenshot1.png)
+![NoSleep menu bar dropdown](https://raw.githubusercontent.com/sergio-farfan/nosleep/main/assets/screenshot-menu-1.3.png)
 
+> **Update — v1.3.0 (28 December 2026):** NoSleep can now keep a MacBook running with the lid closed. The option is off by default, asks for an administrator password every time, and comes with real risks, so read the [v1.3.0 section](#v130-closing-the-lid) before you use it. This release also fixes a highlight glitch in the menu. Install or update with Homebrew, or download [NoSleep-1.3.0.dmg](https://github.com/sergio-farfan/nosleep/releases/download/v1.3.0/NoSleep-1.3.0.dmg) (universal, macOS 14+).
+>
 > **Update — v1.2.0:** a full code review of the whole repository (about 500 lines of app Swift plus the build and packaging scripts) turned up far more than I expected — a dozen confirmed bugs in the app alone, among them a first-launch default that silently meant *Indefinite*, a countdown that froze while you were looking at it, and a `caffeinate` child that outlived the app after a crash. The eight headline bugs are fixed below, Start at Login is rebuilt on `SMAppService`, the packaging scripts are fixed too, the menu got native checkmarks, an in-menu record of the last session, **Activate on Launch** and **About**, and the test suite went from 5 to 87. Details in the [v1.2.0 section](#v120-eight-bugs-a-login-item-rewrite-and-87-tests) below. Install with Homebrew — `brew install --cask sergio-farfan/tap/nosleep` — or download [NoSleep-1.2.0.dmg](https://github.com/sergio-farfan/nosleep/releases/download/v1.2.0/NoSleep-1.2.0.dmg) (universal, macOS 14+). The 1.2.0 DMG was rebuilt on 2026-09-12 to include the menu additions; both builds report 1.2.0, so if your menu has no **About NoSleep** item, download it again (or `brew upgrade --cask nosleep`).
 >
 > **Update — v1.1.0:** NoSleep now ships as a downloadable, drag-to-install `.dmg` (universal), activates the moment you pick a duration, shows a green active indicator with a readable countdown, and pops a notification with an **Extend 1 hour** action when a timed session ends (hover the notification to reveal the button; the *Alerts* style keeps it on screen until you do). The new bits — and the async race the notification introduced — are covered in the [v1.1.0 section](#v110-autoactivate-completion-alerts-and-a-real-download) below.
@@ -16,11 +18,12 @@ So I built **NoSleep** — a tiny macOS menu bar utility that wraps `caffeinate`
 - **One-click toggle** — start/stop caffeinate from the menu bar
 - **Auto-activate** — pick a duration and it starts immediately, no extra click
 - **Duration presets** — 15 min, 30 min, 1 hr, 2 hr, 4 hr, 8 hr, 10 hr, or Indefinite
-- **Live countdown** — a green active dot and remaining time while active (e.g. `2h 34m`); after a timed session ends, the menu says when
+- **Countdown** — a green dot and the remaining time (e.g. `2h 34m`), up to date each time you open the menu; after a timed session ends, the menu says when
 - **Completion notification** — when a timed session ends, a notification offers **Extend 1 hour** (hover the notification to reveal the button; the *Alerts* style keeps it on screen until you do)
 - **Start at Login** — registers a login item so it auto-starts when you log in (a LaunchAgent plist in ≤ 1.1.0, `SMAppService` since 1.2.0)
 - **Activate on Launch** — optional: start the saved duration the moment NoSleep launches, so login-time protection needs no click
 - **Single instance** — launching a second copy exits immediately, and a lock-aware build quits a still-running pre-lock copy (1.1.0, or the 1.2.0 DMG published before 2026-09-12) and its caffeinate, so an upgrade cannot leave two icons
+- **Keep Awake with Lid Closed** — optional, off by default, needs an administrator password each session (since 1.3.0)
 - **Prevents display + idle sleep** — uses `caffeinate -d -i`
 
 ---
@@ -282,6 +285,8 @@ func tick() {
 
 The deadline is on `ProcessInfo.systemUptime`, the same clock family `caffeinate -t` uses, so both pause together during system sleep. There is a test for this that puts the main run loop into a tracking-style common mode and checks the countdown still moves; reverting to `.default` fails it.
 
+*Since 1.3.0 the time shown holds still while the menu is open, for a different reason: see [The highlight that got stuck](#the-highlight-that-got-stuck).*
+
 ### Two percent CPU for nothing
 
 That 1 Hz tick wrote an `@Published` property on the app-root `@StateObject`. Every write fired `objectWillChange`, which invalidated the whole `MenuBarExtra` scene, which re-set the status bar button's image, laid it out, committed to WindowServer and re-snapshotted the item for both appearances — about 20 ms of main-thread work per second — the review measured roughly 2 % CPU with the menu *closed*, for a glyph that had not changed.
@@ -361,9 +366,68 @@ brew install --cask sergio-farfan/tap/nosleep   # first time: accept the prompt 
 brew upgrade --cask nosleep                      # later updates
 ```
 
-Or download [NoSleep-1.2.0.dmg](https://github.com/sergio-farfan/nosleep/releases/download/v1.2.0/NoSleep-1.2.0.dmg) — universal (Apple Silicon + Intel), macOS 14+ — open it and drag **NoSleep** onto Applications. Either way, do the one-time Gatekeeper step in [Build & Install](#build-install) below; because releases are ad-hoc signed, macOS asks again after each upgrade. Upgrading from 1.1.0 or from the earlier 1.2.0 build just means replacing the app (Homebrew does it for you); your Start at Login setting is carried over, and the new copy quits the old one.
+Or download the DMG from the [latest release](https://github.com/sergio-farfan/nosleep/releases/latest) — universal (Apple Silicon + Intel), macOS 14+ — open it and drag **NoSleep** onto Applications. Either way, do the one-time Gatekeeper step in [Build & Install](#build-install) below; because releases are ad-hoc signed, macOS asks again after each upgrade. Upgrading from 1.1.0 or from the earlier 1.2.0 build just means replacing the app (Homebrew does it for you); your Start at Login setting is carried over, and the new copy quits the old one.
 
-The tap side is automated too: pushing a version tag builds the DMG, publishes the GitHub Release with a `.sha256` sidecar, and fires a `repository_dispatch` at the tap repository, whose workflow rewrites the cask's `version` and `sha256`, re-validates it on a clean runner, and pushes — so `brew upgrade` sees a new NoSleep within minutes of a release, with no hand-edited formula.
+The tap side is automated too: pushing a version tag builds the DMG, publishes the GitHub Release with a `.sha256` sidecar, and fires a `repository_dispatch` at the tap repository, whose workflow rewrites the cask's `version` and `sha256`, re-validates it on a clean runner, and pushes — so `brew upgrade` sees a new NoSleep soon after a release, with no hand-edited formula.
+
+---
+
+## v1.3.0: Closing the Lid
+
+Until now, closing the lid put the Mac to sleep even with NoSleep active. The `-d` and `-i` flags stop the display and the system from sleeping when idle, and a closing lid is not idle sleep.
+
+The switch that does cover it is `pmset -a disablesleep 1`. It has three catches: it needs root, `man pmset` does not document it, and macOS saves it to disk, so it survives a restart. If an app sets it and then crashes, the Mac can no longer sleep until someone sets it back.
+
+### Read this before you turn it on
+
+- **Heat.** A closed Mac cools less well. Never put it in a bag, sleeve or drawer while this is on.
+- **Battery.** It keeps draining, and unsaved work is at risk if it runs out.
+- **No sleep at all.** Apple menu › Sleep stops working too.
+- **Security.** Closing the lid may no longer lock the Mac.
+
+NoSleep shows this warning every time, with Cancel as the default button. It never remembers the choice: a new session starts with the option off.
+
+![NoSleep's warning before closed-lid mode: heat, battery, no sleep at all, locking and administrator permission, with Turn On and Cancel buttons](https://raw.githubusercontent.com/sergio-farfan/nosleep/main/assets/screenshot-lid-warning-1.3.png)
+
+### Who turns it back off?
+
+The app cannot promise to, because it is not root and it can crash. So the root script that sets the switch stays running until it has cleared it.
+
+The script needs to know when the session is over. NoSleep starts a second `caffeinate` whose only job is to exit at the right moment:
+
+```text
+NoSleep  <-  caffeinate -d -i -w <NoSleep>  <-  caffeinate -i -w <session>  <-  root script
+```
+
+Each process watches the one to its left. If the timer ends, or you click Stop, quit, or force-quit the app, the chain ends and the script restores normal sleep:
+
+```sh
+pmset -a disablesleep 1
+while alive; do sleep 2; done
+pmset -a disablesleep 0
+```
+
+The real loop also stops at 20% battery when the Mac is unplugged. The app ends the mode if macOS reports a serious thermal state. When I force-quit NoSleep with the mode on, normal sleep was back about three seconds later.
+
+A sudden power loss is the one case no process can clean up after. NoSleep leaves itself a marker, and offers to restore normal sleep the next time it opens.
+
+### Clearing the switch does not put a closed Mac to sleep
+
+macOS does not check the lid again when `disablesleep` is cleared, so a Mac whose session ended inside a bag would stay awake. The script therefore runs `pmset sleepnow` if the lid is closed.
+
+That would be wrong at a desk. With the lid closed, power connected and two external displays in use, macOS still reported that a closed lid should cause sleep. NoSleep now checks for power and an external display itself, and leaves the Mac on when it finds both. Display detection works on Apple Silicon only.
+
+### The highlight that got stuck
+
+During a timed session, moving the pointer slowly up across a separator left the blue highlight between two items. It never happened in an Indefinite session, and that was the clue: the countdown.
+
+In 1.2.0 I made the countdown tick while the menu was open. Each tick changed the status line, and SwiftUI replaces a changed item in an open `MenuBarExtra` menu. Another project [measured the same behaviour](https://github.com/incognitojam/timeline/pull/556) on macOS 26. The time shown now stays still while the menu is open and is up to date each time you open it.
+
+### What is tested, and what is not
+
+The suite grew from 87 to 120 tests. They run the real root script under `/bin/sh` against stand-ins for `pmset`, `ps` and `ioreg`, so no test needs root or changes the Mac's settings.
+
+By hand, on an Apple Silicon MacBook with macOS 26.7.5, I checked a closed lid on battery, Stop, Quit, Force Quit and the desk setup. I have not checked by hand a timer running out with the lid closed, the battery and thermal cutoffs, or an Intel Mac.
 
 ---
 
@@ -408,6 +472,16 @@ NoSleep is open source under the GPLv3.
 **GitHub:** [github.com/sergio-farfan/nosleep](https://github.com/sergio-farfan/nosleep)
 
 Contributions, issues, and stars are all welcome. If you run into any macOS quirks with `caffeinate`, `MenuBarExtra`, or notifications from an ad-hoc-signed app, feel free to open an issue.
+
+---
+
+## Sources
+
+- `man caffeinate` and `man pmset`, macOS 26.7.5
+- [Apple XNU source, `IOPMrootDomain.cpp`](https://github.com/apple-oss-distributions/xnu/blob/main/iokit/Kernel/IOPMrootDomain.cpp): how macOS handles the lid and the sleep switch
+- [incognitojam/timeline #556](https://github.com/incognitojam/timeline/pull/556): menu items replaced while a menu is open
+
+Checked 28 December 2026.
 
 ---
 

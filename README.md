@@ -9,7 +9,7 @@ brew install --cask sergio-farfan/tap/nosleep
 ```
 
 <p align="center">
-  <img src="assets/screenshot1.png" alt="NoSleep menu bar dropdown" width="300">
+  <img src="assets/screenshot-menu-1.3.png" alt="NoSleep menu bar dropdown" width="300">
 </p>
 
 ## Installation
@@ -229,7 +229,7 @@ nosleep/
 │   ├── AppIcon.icns               # App icon (generated)
 │   ├── AppIcon.png                # 1024px icon master (generated)
 │   ├── dmg-background*.png        # DMG window background (generated)
-│   └── screenshot1.png            # README screenshot
+│   └── screenshot-*.png           # README and article screenshots
 ├── docs/
 │   ├── investigations/            # Bug investigations (e.g. the 2026-09-22 overheating report)
 │   ├── reviews/                   # Code review reports
