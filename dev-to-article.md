@@ -384,7 +384,7 @@ A few things worth noting:
 
 **`-t <seconds>`** — when a duration is selected, caffeinate self-terminates after that many seconds. The app also runs a `Timer` in parallel to track remaining time for the UI.
 
-**`terminationHandler`** — if caffeinate exits on its own (duration expired, or the system killed it), this handler fires and cleans up app state. The `Task { @MainActor in ... }` pattern bridges from the background callback thread into the main actor, which Swift 6 strict concurrency requires. (In v1.1.0 this handler grew a *run-token* guard: see [The stale-termination trap](#the-stale-termination-trap).)
+**`terminationHandler`** — if caffeinate exits on its own (duration expired, or the system killed it), this handler fires and cleans up app state. The `Task { @MainActor in ... }` pattern bridges from the background callback thread into the main actor, which Swift 6 strict concurrency requires. (In v1.1.0 this handler grew a *run-token* guard: see [The stale-termination trap](#the-staletermination-trap).)
 
 ### Duration Options
 
